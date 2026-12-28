@@ -73,6 +73,7 @@ class NoteIndexManager : public QObject {
     void recheckChangedDirectories();
     bool subfolderMatchesIndex(const QString &path, QSet<QString> &changedNotePaths) const;
     void reloadAfterDirectoryChange(const QSet<QString> &changedNotePaths);
+    void restoreCurrentNote(bool updateNoteText);
 
     MainWindow *_mainWindow;
     Ui::MainWindow *_ui;
@@ -90,4 +91,5 @@ class NoteIndexManager : public QObject {
     QString _directoryRecheckRoot;
     int _directoryRecheckFolderId = 0;
     bool _directoryReloadInProgress = false;
+    bool _forcedRebuildInProgress = false;
 };

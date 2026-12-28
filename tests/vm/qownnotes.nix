@@ -24,6 +24,7 @@ in
       '';
       environment.systemPackages = [
         qownnotesLocal
+        pkgs.sqlite
         pkgs.xdotool
       ];
     };
@@ -277,5 +278,59 @@ in
               # The editor must show this version and the next autosave must not undo it.
               machine.sleep(6)
               assert machine.succeed(f"cat {note}").strip() == f"# {text}"
+
+      with subtest("Save text in the open note after reloading the note folder"):
+          machine.send_key("ctrl-q")
+          machine.wait_until_fails("pgrep -u alice -f QOwnNotes")
+
+          profile = "/home/alice/reload-note-folder"
+          settings_text = f"""[General]
+      notesPath={profile}/notes
+      guiFirstRunInit=true
+      demoNotesCreated=true
+      ignoreAllExternalNoteFolderChanges=true
+      [appMetrics]
+      notificationShown=true
+      disableTracking=true
+      [security]
+      keychainMigrationNoticeAcknowledged=true
+      """
+          machine.succeed(f"mkdir -p {profile}/config/PBE {profile}/notes/first {profile}/notes/second")
+          machine.succeed(f"printf %s {shlex.quote(settings_text)} > {profile}/config/PBE/QOwnNotes.conf")
+          # Folders get their IDs in the order of their dates, newest first.
+          machine.succeed(f"touch -d '1 hour ago' {profile}/notes/second")
+          machine.succeed(f"chown -R alice:users {profile}")
+
+          def start_with_reload_profile():
+              ${aliceDo "XDG_CONFIG_HOME=/home/alice/reload-note-folder/config XDG_DATA_HOME=/home/alice/reload-note-folder/data qownnotes"}
+              machine.wait_for_open_port(22222)
+              machine.sleep(2)
+
+          # The first start creates the database, which holds the setting to show subfolders.
+          start_with_reload_profile()
+          machine.send_key("ctrl-q")
+          machine.wait_until_fails("pgrep -u alice -f QOwnNotes")
+          machine.succeed(
+              f"sqlite3 {profile}/data/PBE/QOwnNotes/QOwnNotes.sqlite "
+              "\"UPDATE noteFolder SET show_subfolders = 1, active_note_sub_folder_data = 'first'\""
+          )
+
+          start_with_reload_profile()
+          machine.send_key("ctrl-shift-f")
+          machine.send_chars("Rome\n")
+          note = f"{profile}/notes/first/Rome.md"
+          machine.wait_until_succeeds(f"test -f {note}")
+          machine.sleep(2)
+          # Only the reload brings the changed file into the editor.
+          machine.succeed(f"echo 'Changed outside' >> {note}")
+          machine.succeed(f"touch {profile}/notes/second")
+          machine.send_key("ctrl-shift-r")
+          machine.sleep(2)
+          machine.send_chars("Typed after the reload")
+          machine.send_key("ctrl-s")
+          machine.wait_until_succeeds(
+              f"grep -q 'Changed outside' {note} && grep -q 'Typed after the reload' {note}",
+              timeout=timedelta(seconds=30),
+          )
     '';
 }

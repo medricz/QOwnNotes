@@ -4692,6 +4692,7 @@ void MainWindow::unsetCurrentNote() {
 
     // reset the current note
     currentNote = Note();
+    _currentNotePath.clear();
 
     // clear the note preview
 #ifndef USE_QLITEHTML
@@ -6905,8 +6906,15 @@ void MainWindow::on_action_new_tag_triggered() { _tagManager->on_action_new_tag_
 void MainWindow::on_action_Reload_note_folder_triggered() {
     // force build and load
     buildNotesIndexAndLoadNoteDirectoryList(true, true);
-    currentNote.refetch();
-    setNoteTextFromNote(&currentNote, false, false, true);
+    if (currentNote.refetch()) {
+        // The file could have changed while the other notes were read
+        if (currentNote.updateNoteTextFromDisk()) {
+            currentNote.store();
+        }
+
+        updateCurrentNoteTextHash();
+        setNoteTextFromNote(&currentNote, false, false, true);
+    }
 }
 
 /**

@@ -1069,6 +1069,7 @@ class MainWindow : public QMainWindow {
     QList<QAction *> _noteListContextMenuActions;
     QList<QAction *> _tagListContextMenuActions;
     QString _notePreviewHash;
+    QString _currentNotePath;
     NoteLinkPreview *_noteLinkPreview = nullptr;
     Note _notePreviewLinkSource;
     bool _notePreviewHasEmbeds = false;
