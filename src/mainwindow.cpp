@@ -3985,6 +3985,11 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
         ui->encryptedNoteTextEdit->clear();
         ui->encryptedNoteTextEdit->document()->clearUndoRedoStacks();
         ui->noteTextEdit->show();
+
+        // The hidden text edit would still get what is typed
+        if (ui->encryptedNoteTextEdit->window()->focusWidget() == ui->encryptedNoteTextEdit) {
+            focusNoteTextEdit();
+        }
     }
 
     if (updateNoteText && note.exists()) {
