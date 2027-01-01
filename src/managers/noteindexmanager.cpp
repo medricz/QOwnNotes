@@ -146,12 +146,21 @@ bool NoteIndexManager::buildNotesIndex(int noteSubFolderId, bool forceRebuild,
     NoteSubFolder noteSubFolder;
     bool hasNoteSubFolder = false;
     bool wasModified = false;
+    const QScopedValueRollback<bool> rebuilding(_forcedRebuildInProgress,
+                                                _forcedRebuildInProgress || forceRebuild);
 
     if (noteSubFolderId == 0) {
         qDebug() << __func__ << " - 'noteSubFolderId': " << noteSubFolderId;
 
         // make sure we destroy nothing
         storeUpdatedNotesToDisk();
+
+        // Keep the last known path if the note or its folder is missing
+        const Note &currentNote = _mainWindow->currentNote;
+        if (!currentNote.getFileName().isEmpty() &&
+            (currentNote.getNoteSubFolderId() == 0 || currentNote.getNoteSubFolder().isFetched())) {
+            _mainWindow->_currentNotePath = currentNote.relativeNoteFilePath(QStringLiteral("/"));
+        }
 
         // init the lists to check for removed items
         measureDatabase(startupTiming, [this] {
@@ -251,6 +260,11 @@ bool NoteIndexManager::buildNotesIndex(int noteSubFolderId, bool forceRebuild,
             Note::deleteAll();
             NoteSubFolder::deleteAll();
         });
+        _forcedRebuildCount++;
+
+        // A drag that still waits for its note to be saved has the old IDs
+        _ui->noteSubFolderTreeWidget->cancelDragAfterSaving();
+        _ui->noteTreeWidget->cancelDragAfterSaving();
     }
 
     const bool withNoteNameHook = ScriptingService::instance()->handleNoteNameHookExists();
@@ -324,17 +338,6 @@ bool NoteIndexManager::buildNotesIndex(int noteSubFolderId, bool forceRebuild,
     // this still can cause duplicate note subfolders to be viewed
     //    QCoreApplication::processEvents();
 
-    // re-fetch current note (because all the IDs have changed after the
-    // buildNotesIndex()
-    measureDatabase(startupTiming, [this] { _mainWindow->currentNote.refetch(); });
-
-    if (cryptoKey != 0) {
-        // reset the old crypto key for the current note
-        _mainWindow->currentNote.setCryptoKey(cryptoKey);
-        _mainWindow->currentNote.setCryptoPassword(cryptoPassword);
-        measureDatabase(startupTiming, [this] { _mainWindow->currentNote.store(); });
-    }
-
     // build the note sub folders
     const bool showSubfolders = NoteFolder::isCurrentHasSubfolders();
     if (showSubfolders) {
@@ -401,6 +404,46 @@ bool NoteIndexManager::buildNotesIndex(int noteSubFolderId, bool forceRebuild,
     }
 
     if (!hasNoteSubFolder) {
+        // Re-fetch the current note by its path after all folders were read, because all the IDs
+        // can have changed
+        Note note = measureDatabase(startupTiming, [this] {
+            return Note::fetchByRelativeFilePath(_mainWindow->_currentNotePath);
+        });
+
+        // If the note was removed, a new note can get its old ID. Saving would then use that ID.
+        const Note noteWithId = Note::fetch(_mainWindow->currentNote.getId());
+        const bool idWasReused =
+            noteWithId.isFetched() &&
+            noteWithId.relativeNoteFilePath(QStringLiteral("/")) != _mainWindow->_currentNotePath;
+
+        if (note.isFetched() && !_mainWindow->currentNote.getFileName().isEmpty()) {
+            if (cryptoKey != 0) {
+                // Reset the old crypto key for the current note
+                note.setCryptoKey(cryptoKey);
+                note.setCryptoPassword(cryptoPassword);
+                measureDatabase(startupTiming, [&] { note.store(); });
+            }
+
+            _mainWindow->currentNote = note;
+            ScriptingService::instance()->onCurrentNoteChanged(&_mainWindow->currentNote);
+
+            // Changes noticed during the rebuild were reported with the old path of the note
+            if (forceRebuild && !_pendingDirectoryRechecks.isEmpty()) {
+                scheduleDirectoryRecheck(QFileInfo(note.fullNoteFilePath()).path());
+            }
+        } else if ((forceRebuild || idWasReused) &&
+                   _mainWindow->currentNote.getNoteSubFolderId() != 0) {
+            // The old IDs could belong to another note or folder now. Keep showing the text, it
+            // might not have been saved. In that case, don't replace it when the note is back.
+            if (_mainWindow->currentNote.getHasDirtyData() ||
+                _ui->noteTextEdit->document()->isModified()) {
+                _mainWindow->_currentNotePath.clear();
+            }
+
+            _mainWindow->currentNote = Note();
+            _mainWindow->setNoteTextEditReadOnly(true);
+        }
+
         // check for removed notes
 #if (QT_VERSION >= QT_VERSION_CHECK(5, 14, 0))
         const QList<int> removedNoteIdList =
@@ -529,6 +572,14 @@ bool NoteIndexManager::buildNotesIndexAndLoadNoteDirectoryList(
     if (wasBuilt && reloadTabs) {
         // restore the note tabs
         Utils::Gui::reloadNoteTabs(_ui->noteEditTabWidget);
+    }
+
+    if (_mainWindow->currentNote.getFileName().isEmpty()) {
+        // Open the note again if it was missing during an earlier reload
+        const Note note = Note::fetchByRelativeFilePath(_mainWindow->_currentNotePath);
+        if (note.isFetched()) {
+            _mainWindow->setCurrentNote(note);
+        }
     }
 
     return shouldLoad;
@@ -827,6 +878,13 @@ void NoteIndexManager::notesWereModified(const QString &str) {
     if (!NoteFolder::isCurrentNotePathAllowed(str)) {
         return;
     }
+
+    // Check the directory again when all notes have their new IDs
+    if (_forcedRebuildInProgress) {
+        scheduleDirectoryRecheck(fi.path());
+        return;
+    }
+
     Note note = Note::fetchByFileUrl(QUrl::fromLocalFile(str));
 
     qDebug() << __func__ << " - 'str': " << str;
@@ -983,7 +1041,7 @@ void NoteIndexManager::notesWereModified(const QString &str) {
 
         // rebuild and reload the notes directory list
         buildNotesIndexAndLoadNoteDirectoryList();
-        _mainWindow->setCurrentNote(std::move(_mainWindow->currentNote), false);
+        restoreCurrentNote(false);
     }
 }
 
@@ -1020,7 +1078,7 @@ void NoteIndexManager::notesDirectoryWasModified(const QString &str) {
         _noteFolderRootSignature = signature;
     }
 
-    if (_directoryReloadInProgress) {
+    if (_directoryReloadInProgress || _forcedRebuildInProgress) {
         scheduleDirectoryRecheck(str);
         return;
     }
@@ -1069,10 +1127,22 @@ void NoteIndexManager::reloadAfterDirectoryChange(const QSet<QString> &changedNo
     }
 
     // also update the text of the text edit if current note has changed
-    bool updateNoteText = !_mainWindow->currentNote.exists();
+    bool updateNoteText =
+        _mainWindow->currentNote.isFetched() && !_mainWindow->currentNote.exists();
     qDebug() << "updateNoteText: " << updateNoteText;
 
     // restore old selected row (but don't update the note text)
+    restoreCurrentNote(updateNoteText);
+}
+
+void NoteIndexManager::restoreCurrentNote(bool updateNoteText) {
+    // If the note is missing, its text is still shown. Setting the empty note could close its tab
+    // and clear the text.
+    if (_mainWindow->currentNote.getFileName().isEmpty() &&
+        !_ui->noteTextEdit->document()->isEmpty()) {
+        return;
+    }
+
     _mainWindow->setCurrentNote(std::move(_mainWindow->currentNote), updateNoteText);
 }
 
@@ -1102,7 +1172,7 @@ void NoteIndexManager::recheckChangedDirectories() {
         return;
     }
     // A progress or conflict dialog can process timer events during an index rebuild.
-    if (_directoryReloadInProgress) {
+    if (_directoryReloadInProgress || _forcedRebuildInProgress) {
         _directoryRecheckTimer.start(200);
         return;
     }

@@ -3915,7 +3915,22 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
         this->noteHistory.updateCursorPositionOfNote(this->currentNote, ui->noteTextEdit);
 
         if (currentNote.getHasDirtyData()) {
+            const QString notePath = note.relativeNoteFilePath(QStringLiteral("/"));
+            const int rebuildCount = _noteIndexManager->forcedRebuildCount();
             storeUpdatedNotesToDisk();
+
+            // A reload while an encrypted note is stored gives the notes and folders new IDs
+            if (note.isFetched() && _noteIndexManager->forcedRebuildCount() != rebuildCount) {
+                note = Note::fetchByRelativeFilePath(notePath);
+
+                // Stay on the open note if the other one is gone. A clicked tab takes the editor
+                // after this function, so select the open note again after that.
+                if (!note.isFetched()) {
+                    QTimer::singleShot(0, _noteIndexManager,
+                                       [this] { _noteIndexManager->restoreCurrentNote(false); });
+                    return;
+                }
+            }
         }
     }
 
@@ -3926,7 +3941,7 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
 
     // for places we can't get the current note id, like the Markdown
     // highlighter
-    qApp->setProperty("currentNoteId", noteId);
+    qApp->setProperty("currentNoteId", note.getId());
 
     updateWindowTitle();
 
@@ -4692,6 +4707,7 @@ void MainWindow::unsetCurrentNote() {
 
     // reset the current note
     currentNote = Note();
+    _currentNotePath.clear();
 
     // clear the note preview
 #ifndef USE_QLITEHTML
@@ -6905,8 +6921,15 @@ void MainWindow::on_action_new_tag_triggered() { _tagManager->on_action_new_tag_
 void MainWindow::on_action_Reload_note_folder_triggered() {
     // force build and load
     buildNotesIndexAndLoadNoteDirectoryList(true, true);
-    currentNote.refetch();
-    setNoteTextFromNote(&currentNote, false, false, true);
+    if (currentNote.refetch()) {
+        // The file could have changed while the other notes were read
+        if (currentNote.updateNoteTextFromDisk()) {
+            currentNote.store();
+        }
+
+        updateCurrentNoteTextHash();
+        setNoteTextFromNote(&currentNote, false, false, true);
+    }
 }
 
 /**

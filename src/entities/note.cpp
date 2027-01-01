@@ -3242,6 +3242,8 @@ bool Note::storeNoteTextFileToDisk(bool &currentNoteTextChanged,
     // if we find a decrypted text to encrypt, then we attempt to encrypt it
     if (!_decryptedNoteText.isEmpty()) {
         const QString decryptedNoteText = _decryptedNoteText;
+        const QString noteFilePath = fullNoteFilePath();
+        const QString storedFilePath = Note::fetch(_id).fullNoteFilePath();
         Note encryptedNote = *this;
         encryptedNote._noteText = decryptedNoteText;
         const QString encryptedNoteText = encryptedNote.encryptNoteText(false);
@@ -3251,6 +3253,15 @@ bool Note::storeNoteTextFileToDisk(bool &currentNoteTextChanged,
 
         if (_id > 0) {
             const Note latestNote = Note::fetch(_id);
+
+            // Events are processed during the encryption. If the note index was rebuilt, the IDs
+            // can belong to other notes and folders now.
+            if (fullNoteFilePath() != noteFilePath ||
+                latestNote.fullNoteFilePath() != storedFilePath) {
+                qDebug() << __func__ << " - note index changed while encryption was running";
+                return false;
+            }
+
             if (latestNote.isFetched() && !latestNote._decryptedNoteText.isEmpty() &&
                 latestNote._decryptedNoteText != decryptedNoteText) {
                 qDebug()
