@@ -247,6 +247,80 @@ in
           assert settings["General"]["currentLayout"] == "shortcut-editor", dict(settings["General"])
           assert settings["General"]["centralWidget"] == "note-edit", dict(settings["General"])
 
+      with subtest("Keep the next note when typing right after leaving an encrypted note"):
+          profile = "/home/alice/encrypted-notes"
+          settings_text = f"""[General]
+      notesPath={profile}/notes
+      guiFirstRunInit=true
+      demoNotesCreated=true
+      [appMetrics]
+      notificationShown=true
+      disableTracking=true
+      [security]
+      keychainMigrationNoticeAcknowledged=true
+      [Shortcuts]
+      MainWindow-action_Encrypt_note=F12
+      """
+          machine.succeed(f"mkdir -p {profile}/config/PBE {profile}/notes")
+          machine.succeed(f"printf %s {shlex.quote(settings_text)} > {profile}/config/PBE/QOwnNotes.conf")
+          for name in ("Oslo", "Rome", "Bern"):
+              machine.succeed(f"printf '# {name}\\n\\nText of {name}\\n' > {profile}/notes/{name}.md")
+          machine.succeed(f"chown -R alice:users {profile}")
+
+          def wait_for_title(title):
+              machine.wait_until_succeeds(
+                  f"su - alice -c 'xdotool search --onlyvisible --name \"^{title}\"'",
+                  timeout=timedelta(seconds=30),
+              )
+              machine.sleep(1)
+
+          ${aliceDo "XDG_CONFIG_HOME=/home/alice/encrypted-notes/config XDG_DATA_HOME=/home/alice/encrypted-notes/data qownnotes"}
+          machine.wait_for_open_port(22222)
+          wait_for_title(".* - QOwnNotes")
+
+          def open_note(name):
+              machine.send_key("ctrl-o")
+              wait_for_title("Quick Open Note")
+              machine.send_chars(f"{name}\n")
+              wait_for_title(f"{name} - ")
+
+          open_note("Oslo")
+          machine.send_key("ctrl-end")
+          # Encrypting the notes here also unlocks them.
+          for name in ("Rome", "Bern"):
+              open_note(name)
+              machine.send_key("f12")
+              wait_for_title("Please enter your password")
+              machine.send_chars("secret")
+              machine.send_key("tab")
+              machine.send_chars("secret\n")
+              machine.sleep(2)
+              machine.send_key("ctrl-s")
+              machine.wait_until_succeeds(
+                  f"grep -q 'BEGIN ENCRYPTED TEXT' {profile}/notes/{name}.md", timeout=timedelta(seconds=30)
+              )
+          machine.succeed(f"cp {profile}/notes/Rome.md {profile}/Rome.before")
+
+          # Type right after each switch. Encrypted notes can't be edited until they are opened for it.
+          for name, next_name in (("Bern", "Rome"), ("Rome", "Oslo")):
+              machine.send_key("ctrl-shift-e")
+              machine.wait_for_text(f"Text of {name}", timeout=timedelta(seconds=60))
+              machine.send_key("alt-left")
+              wait_for_title(f"{next_name} - ")
+              machine.send_chars("Typed after the switch")
+              machine.send_key("ctrl-s")
+              machine.sleep(2)
+              machine.succeed(f"cmp {profile}/Rome.before {profile}/notes/Rome.md")
+
+          machine.wait_until_succeeds(
+              f"grep -q 'Typed after the switch' {profile}/notes/Oslo.md", timeout=timedelta(seconds=30)
+          )
+          oslo = machine.succeed(f"cat {profile}/notes/Oslo.md").strip()
+          assert oslo == "# Oslo\n\nText of Oslo\nTyped after the switch", oslo
+          machine.send_key("ctrl-q")
+          machine.wait_until_fails("pgrep -u alice -f QOwnNotes")
+          machine.succeed(f"cmp {profile}/Rome.before {profile}/notes/Rome.md")
+
       with subtest("Reload consecutive atomic replacements without overwriting them on autosave"):
           profile = "/home/alice/atomic-replacement"
           note = f"{profile}/notes/Replacement.md"

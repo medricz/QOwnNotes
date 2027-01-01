@@ -920,6 +920,7 @@ class MainWindow : public QMainWindow {
     void setCentralWidgetIdentifier(const QString &identifier);
     void centerAndResize();
     void filterNotes(bool searchForText = true);
+    void moveFocusFromHiddenTextEdit();
     void setNoteTextFromNote(Note *note, bool updateNoteTextViewOnly = false,
                              bool ignorePreviewVisibility = false,
                              bool allowRestoreCursorPosition = false);

@@ -3981,6 +3981,11 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
         // hide the encrypted note text edit by default and show the regular one
         const QSignalBlocker encryptedBlocker(ui->encryptedNoteTextEdit);
         Q_UNUSED(encryptedBlocker)
+        // Its search bar gets hidden too
+        if (ui->encryptedNoteTextEdit->searchWidget()->isAncestorOf(
+                ui->encryptedNoteTextEdit->window()->focusWidget())) {
+            ui->encryptedNoteTextEdit->setFocus();
+        }
         ui->encryptedNoteTextEdit->hide();
         ui->encryptedNoteTextEdit->clear();
         ui->encryptedNoteTextEdit->document()->clearUndoRedoStacks();
@@ -4000,6 +4005,7 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
     // because of different timings
     reloadCurrentNoteTags();
     updateNoteTextEditReadOnly();
+    moveFocusFromHiddenTextEdit();
 
     ScriptingService::instance()->onCurrentNoteChanged(&currentNote);
 
@@ -4193,6 +4199,20 @@ void MainWindow::focusNoteTextEdit() {
 
     // focus note text edit
     ui->noteTextEdit->setFocus();
+}
+
+/**
+ * Moves the focus to the note text edit if the hidden one for encrypted notes still has it
+ */
+void MainWindow::moveFocusFromHiddenTextEdit() {
+    // Encrypted notes can't be edited in the note text edit, and it isn't on screen while multiple
+    // notes are selected. Without a restored cursor position the text would go before the title
+    if (ui->encryptedNoteTextEdit->isHidden() &&
+        ui->encryptedNoteTextEdit->window()->focusWidget() == ui->encryptedNoteTextEdit &&
+        !currentNote.hasEncryptedNoteText() && ui->noteTextEdit->isVisible() &&
+        !ui->noteTextEdit->textCursor().atStart()) {
+        ui->noteTextEdit->setFocus();
+    }
 }
 
 /**
@@ -4572,9 +4592,10 @@ void MainWindow::setCurrentNoteText(const QString &text) {
     // If the note can be decrypted, we need to show the encrypted note text edit and set the text
     // there
     if (canDecryptNoteText) {
-        ui->encryptedNoteTextEdit->setText(text);
+        // The text of a hidden text edit isn't stored
         ui->encryptedNoteTextEdit->show();
         ui->noteTextEdit->hide();
+        ui->encryptedNoteTextEdit->setText(text);
     } else {
         currentNote.setNoteText(text);
         setNoteTextFromNote(&currentNote, false);
@@ -5016,6 +5037,7 @@ void MainWindow::setCurrentNoteFromHistoryItem(const NoteHistoryItem &item) {
 
     setCurrentNote(item.getNote(), true, true, false);
     item.restoreTextEditPosition(ui->noteTextEdit);
+    moveFocusFromHiddenTextEdit();
 }
 
 /**
