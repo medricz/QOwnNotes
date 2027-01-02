@@ -14,12 +14,14 @@
 
 #pragma once
 
+#include <QHash>
 #include <QObject>
 
 class MainWindow;
 class Note;
 class QPoint;
 class QToolButton;
+class QWidget;
 
 namespace Ui {
 class MainWindow;
@@ -39,6 +41,9 @@ class NoteTabManager : public QObject {
     void closeOrphanedTabs() const;
     bool jumpToTab(const Note &note) const;
     int getNoteTabIndex(int noteId) const;
+    QHash<QWidget *, QString> getNotePaths() const;
+    void updateNoteIds(const QHash<QWidget *, QString> &paths) const;
+    void forgetNotes(const QString &path) const;
     QList<int> getNoteTabNoteIdList() const;
     bool removeNoteTab(int index) const;
 

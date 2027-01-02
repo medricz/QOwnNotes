@@ -16,6 +16,7 @@ class NoteDragTreeWidget : public QTreeWidget {
     explicit NoteDragTreeWidget(QWidget *parent = nullptr);
 
     void addFolderExpansionActions(QMenu &menu, const QModelIndex &branch = {});
+    void cancelDragAfterSaving() { _cancelDragAfterSaving = true; }
 
    signals:
     void saveRequested();
@@ -37,6 +38,7 @@ class NoteDragTreeWidget : public QTreeWidget {
 #else
     QMimeData *mimeData(const QList<QTreeWidgetItem *> items) const override;
 #endif
+    void mouseMoveEvent(QMouseEvent *event) override;
     void startDrag(Qt::DropActions supportedActions) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dragMoveEvent(QDragMoveEvent *event) override;
@@ -46,6 +48,8 @@ class NoteDragTreeWidget : public QTreeWidget {
    private:
     QPointer<QDrag> _activeDrag;
     QPixmap _moveCursor;
+    bool _savingBeforeDrag = false;
+    bool _cancelDragAfterSaving = false;
     void updateDragCursor(const QDropEvent *event);
     int destinationFolderId(const QPoint &position) const;
     bool acceptsDrag(const QDropEvent *event) const;

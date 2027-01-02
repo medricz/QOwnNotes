@@ -37,6 +37,7 @@
 #include <QTreeWidgetItem>
 
 #include "mainwindow.h"
+#include "notetabmanager.h"
 #include "ui_mainwindow.h"
 
 NoteOperationsManager::NoteOperationsManager(MainWindow *mainWindow, Ui::MainWindow *ui,
@@ -99,6 +100,8 @@ void NoteOperationsManager::removeCurrentNote() {
             _mainWindow->removeNoteFromNoteTreeWidget(_mainWindow->currentNote);
 
             // delete note in database and on file system
+            _mainWindow->noteTabManager()->forgetNotes(
+                _mainWindow->currentNote.relativeNoteFilePath(QStringLiteral("/")));
             _mainWindow->currentNote.remove(true);
 
             _mainWindow->unsetCurrentNote();
@@ -276,6 +279,8 @@ void NoteOperationsManager::removeSelectedNotes() {
                 // Search and remove note from the note tree widget
                 _mainWindow->removeNoteFromNoteTreeWidget(note);
 
+                _mainWindow->noteTabManager()->forgetNotes(
+                    note.relativeNoteFilePath(QStringLiteral("/")));
                 note.remove(true);
                 qDebug() << "Removed note " << note.getName();
             }
@@ -284,6 +289,7 @@ void NoteOperationsManager::removeSelectedNotes() {
             for (const auto &noteSubFolder : Utils::asConst(noteSubFolderList)) {
                 // remove the directory recursively from the file system
                 if (noteSubFolder.removeFromFileSystem()) {
+                    _mainWindow->noteTabManager()->forgetNotes(noteSubFolder.relativePath());
                     _mainWindow->showStatusBarMessage(
                         tr("Removed note subfolder: %1").arg(noteSubFolder.fullPath()),
                         QStringLiteral("📁"));

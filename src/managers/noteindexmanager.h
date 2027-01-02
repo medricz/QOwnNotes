@@ -52,6 +52,8 @@ class NoteIndexManager : public QObject {
                                     bool alsoHandleNotesWereModified = false);
     bool noteDirectoryWatcherAddPath(const QString &path);
     void connectFileWatcher(bool delayed = false);
+    void restoreCurrentNote(bool updateNoteText);
+    int forcedRebuildCount() const { return _forcedRebuildCount; }
 
    signals:
     void noteIndexChanged();
@@ -90,4 +92,6 @@ class NoteIndexManager : public QObject {
     QString _directoryRecheckRoot;
     int _directoryRecheckFolderId = 0;
     bool _directoryReloadInProgress = false;
+    bool _forcedRebuildInProgress = false;
+    int _forcedRebuildCount = 0;
 };

@@ -294,13 +294,60 @@ void NoteTabManager::updateCurrentTabData(const Note &note) const {
 }
 
 void NoteTabManager::closeOrphanedTabs() const {
-    const int maxIndex = _ui->noteEditTabWidget->count() - 1;
+    // Qt still uses the tabs after it signaled that another one was selected
+    QTimer::singleShot(0, this, [this]() {
+        const int maxIndex = _ui->noteEditTabWidget->count() - 1;
 
-    for (int i = maxIndex; i >= 0; i--) {
-        const int noteId = Utils::Gui::getTabWidgetNoteId(_ui->noteEditTabWidget, i);
+        for (int i = maxIndex; i >= 0; i--) {
+            const int noteId = Utils::Gui::getTabWidgetNoteId(_ui->noteEditTabWidget, i);
 
-        if (!Note::noteIdExists(noteId)) {
-            removeNoteTab(i);
+            // The note was missing after a reload, its tab is updated when the note is back
+            const bool canComeBack =
+                noteId == 0 &&
+                !_ui->noteEditTabWidget->widget(i)->property("note-name").toString().isEmpty();
+
+            if (!canComeBack && !Note::noteIdExists(noteId)) {
+                removeNoteTab(i);
+            }
+        }
+    });
+}
+
+/**
+ * Returns the paths of the notes in the tabs, to find them again after the note index was rebuilt
+ */
+QHash<QWidget *, QString> NoteTabManager::getNotePaths() const {
+    QHash<QWidget *, QString> paths;
+
+    for (int i = 0; i < _ui->noteEditTabWidget->count(); i++) {
+        const Note note = Utils::Gui::getTabWidgetNote(_ui->noteEditTabWidget, i);
+
+        if (note.isFetched()) {
+            paths.insert(_ui->noteEditTabWidget->widget(i),
+                         note.relativeNoteFilePath(QStringLiteral("/")));
+        }
+    }
+
+    return paths;
+}
+
+/**
+ * Sets the new note IDs of the tabs after the note index was rebuilt
+ */
+void NoteTabManager::updateNoteIds(const QHash<QWidget *, QString> &paths) const {
+    for (int i = 0; i < _ui->noteEditTabWidget->count(); i++) {
+        if (Utils::Gui::getTabWidgetNoteId(_ui->noteEditTabWidget, i) == 0) {
+            continue;
+        }
+
+        QWidget *widget = _ui->noteEditTabWidget->widget(i);
+        const Note note = Note::fetchByRelativeFilePath(paths.value(widget));
+
+        if (note.isFetched()) {
+            Utils::Gui::updateTabWidgetTabData(_ui->noteEditTabWidget, i, note);
+        } else {
+            // The old ID can belong to another note now
+            widget->setProperty("note-id", 0);
         }
     }
 }
@@ -322,6 +369,19 @@ bool NoteTabManager::jumpToTab(const Note &note) const {
     }
 
     return true;
+}
+
+/**
+ * Lets the tabs of a note or folder that the user removes close, they won't come back
+ */
+void NoteTabManager::forgetNotes(const QString &path) const {
+    const QHash<QWidget *, QString> paths = getNotePaths();
+
+    for (auto it = paths.constBegin(); it != paths.constEnd(); ++it) {
+        if (it.value() == path || it.value().startsWith(path + QLatin1Char('/'))) {
+            it.key()->setProperty("note-name", QString());
+        }
+    }
 }
 
 void NoteTabManager::openSelectedNotesInTab() {
@@ -412,6 +472,11 @@ void NoteTabManager::openCurrentNoteInTab() {
 }
 
 int NoteTabManager::getNoteTabIndex(int noteId) const {
+    // The tabs of missing notes have the ID 0
+    if (noteId <= 0) {
+        return -1;
+    }
+
     return Utils::Gui::getTabWidgetIndexByProperty(_ui->noteEditTabWidget,
                                                    QStringLiteral("note-id"), noteId);
 }
@@ -431,7 +496,7 @@ QList<int> NoteTabManager::getNoteTabNoteIdList() const {
     return resultList;
 }
 
-void NoteTabManager::on_noteEditTabWidget_currentChanged(int index) {
+void NoteTabManager::on_noteEditTabWidget_currentChanged(int) {
     QWidget *widget = _ui->noteEditTabWidget->currentWidget();
 
     if (widget == nullptr) {
@@ -442,7 +507,22 @@ void NoteTabManager::on_noteEditTabWidget_currentChanged(int index) {
 
     // close the tab if note doesn't exist anymore
     if (!Note::noteIdExists(noteId)) {
-        removeNoteTab(index);
+        // Qt still uses the tab after this signal
+        const QPointer<QWidget> page(widget);
+        QTimer::singleShot(0, this, [this, page]() {
+            const int pageIndex = _ui->noteEditTabWidget->indexOf(page);
+
+            if (pageIndex == -1 || removeNoteTab(pageIndex)) {
+                return;
+            }
+
+            // The last tab can't be closed, so show the current note in it
+            page->setLayout(_ui->noteEditTabWidgetLayout);
+
+            if (_mainWindow->currentNote.isFetched()) {
+                updateCurrentTabData(_mainWindow->currentNote);
+            }
+        });
         return;
     }
 
@@ -550,7 +630,8 @@ void NoteTabManager::showNoteEditTabWidgetContextMenu(const QPoint &point) {
     auto *bar = tabs->tabBar();
     const int index = bar->tabAt(point);
     const int noteId = Utils::Gui::getTabWidgetNoteId(tabs, index);
-    if (noteId <= 0) {
+    // The tab of a missing note has the ID 0
+    if (index < 0 || tabs->widget(index)->property("note-id").isNull()) {
         return;
     }
 
@@ -575,7 +656,7 @@ void NoteTabManager::showNoteEditTabWidgetContextMenu(const QPoint &point) {
 
     // The tab may have moved, been closed, or changed notes while the menu was open.
     const int tabIndex = tabs->indexOf(page.data());
-    if (Utils::Gui::getTabWidgetNoteId(tabs, tabIndex) != noteId) {
+    if (tabIndex < 0 || Utils::Gui::getTabWidgetNoteId(tabs, tabIndex) != noteId) {
         return;
     }
 
@@ -584,7 +665,8 @@ void NoteTabManager::showNoteEditTabWidgetContextMenu(const QPoint &point) {
         on_noteEditTabWidget_tabBarDoubleClicked(tabIndex);
     } else if (id == NoteTabMenu::closeOthersId()) {
         for (int i = tabs->count() - 1; i >= 0; --i) {
-            if (Utils::Gui::getTabWidgetNoteId(tabs, i) != noteId) {
+            if (i != tabIndex &&
+                (noteId == 0 || Utils::Gui::getTabWidgetNoteId(tabs, i) != noteId)) {
                 removeNoteTab(i);
             }
         }

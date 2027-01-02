@@ -1069,6 +1069,7 @@ class MainWindow : public QMainWindow {
     QList<QAction *> _noteListContextMenuActions;
     QList<QAction *> _tagListContextMenuActions;
     QString _notePreviewHash;
+    QString _currentNotePath;
     NoteLinkPreview *_noteLinkPreview = nullptr;
     Note _notePreviewLinkSource;
     bool _notePreviewHasEmbeds = false;
@@ -1330,6 +1331,8 @@ class MainWindow : public QMainWindow {
     bool showRestartNotificationIfNeeded(bool force = false);
 
     void unsetCurrentNote();
+    void updateCurrentNotePath();
+    void reopenCurrentNote(const Note &note);
 
     void setNoteTextEditReadOnly(bool readonly) const;
 

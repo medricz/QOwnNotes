@@ -3915,12 +3915,34 @@ void MainWindow::setCurrentNote(Note note, bool updateNoteText, bool updateSelec
         this->noteHistory.updateCursorPositionOfNote(this->currentNote, ui->noteTextEdit);
 
         if (currentNote.getHasDirtyData()) {
+            const QString notePath = note.relativeNoteFilePath(QStringLiteral("/"));
+            const int rebuildCount = _noteIndexManager->forcedRebuildCount();
             storeUpdatedNotesToDisk();
+
+            // A reload while an encrypted note is stored gives the notes and folders new IDs
+            if (note.isFetched() && _noteIndexManager->forcedRebuildCount() != rebuildCount) {
+                note = Note::fetchByRelativeFilePath(notePath);
+
+                // Stay on the open note if the other one is gone. A clicked tab takes the editor
+                // after this function, so select the open note again after that.
+                if (!note.isFetched()) {
+                    QTimer::singleShot(0, _noteIndexManager,
+                                       [this] { _noteIndexManager->restoreCurrentNote(false); });
+                    return;
+                }
+            }
         }
     }
 
     _noteTabManager->_lastNoteId = this->currentNote.getId();
+
+    // The index must never find the note that was open before by its old path
+    if (this->currentNote.getId() != noteId) {
+        _currentNotePath.clear();
+    }
+
     this->currentNote = note;
+    updateCurrentNotePath();
     const QString currentNoteReference = noteFoldingReference(this->currentNote);
     ui->noteTextEdit->setCurrentNoteReference(currentNoteReference);
 
@@ -4174,6 +4196,30 @@ void MainWindow::updateWindowTitle() {
 #endif
 
     setWindowTitle(title);
+}
+
+/**
+ * Remembers the path of the current note, to find it again after the note index was rebuilt
+ */
+void MainWindow::updateCurrentNotePath() {
+    // Keep the last known path if the note or its folder is missing
+    if (!currentNote.getFileName().isEmpty() &&
+        (currentNote.getNoteSubFolderId() == 0 ||
+         (currentNote.getNoteSubFolder().isFetched() && Note::noteIdExists(currentNote.getId())))) {
+        _currentNotePath = currentNote.relativeNoteFilePath(QStringLiteral("/"));
+    }
+}
+
+/**
+ * Opens the current note again after it was changed or missing
+ */
+void MainWindow::reopenCurrentNote(const Note &note) {
+    setCurrentNote(note);
+
+    // Text typed in the hidden text edit for encrypted notes would replace the whole note
+    if (ui->encryptedNoteTextEdit->isHidden() && focusWidget() == ui->encryptedNoteTextEdit) {
+        ui->noteTextEdit->setFocus();
+    }
 }
 
 /**
@@ -4692,6 +4738,7 @@ void MainWindow::unsetCurrentNote() {
 
     // reset the current note
     currentNote = Note();
+    _currentNotePath.clear();
 
     // clear the note preview
 #ifndef USE_QLITEHTML
@@ -6905,8 +6952,21 @@ void MainWindow::on_action_new_tag_triggered() { _tagManager->on_action_new_tag_
 void MainWindow::on_action_Reload_note_folder_triggered() {
     // force build and load
     buildNotesIndexAndLoadNoteDirectoryList(true, true);
-    currentNote.refetch();
-    setNoteTextFromNote(&currentNote, false, false, true);
+    if (currentNote.refetch()) {
+        // The file could have changed while the other notes were read
+        if (currentNote.updateNoteTextFromDisk()) {
+            currentNote.store();
+        }
+
+        // Stop editing an encrypted note that was changed outside, or its old text is saved again
+        if (!ui->encryptedNoteTextEdit->isHidden() &&
+            noteTextHash(currentNote.getNoteText()) != _currentNoteTextHash) {
+            reopenCurrentNote(currentNote);
+        }
+
+        updateCurrentNoteTextHash();
+        setNoteTextFromNote(&currentNote, false, false, true);
+    }
 }
 
 /**

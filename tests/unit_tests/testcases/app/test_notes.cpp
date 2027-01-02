@@ -22,6 +22,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -360,6 +361,22 @@ void TestNotes::testNoteDragStartsWithoutConfirmation() {
     item->setSelected(true);
     QSignalSpy saves(&tree, &NoteDragTreeWidget::saveRequested);
     QSignalSpy moves(&tree, &NoteDragTreeWidget::moveRequested);
+    auto *otherItem = new QTreeWidgetItem(&tree);
+    const auto sendMouseEvent = [&tree](QEvent::Type type, QTreeWidgetItem *target) {
+        const QPoint position = tree.visualItemRect(target).center();
+        const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+        QMouseEvent event(type, position, tree.viewport()->mapToGlobal(position), button,
+                          Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(tree.viewport(), &event);
+    };
+    QVERIFY(tree.visualItemRect(item) != tree.visualItemRect(otherItem));
+    sendMouseEvent(QEvent::MouseButtonPress, item);
+    // Saving an encrypted note processes events, so the mouse can move on meanwhile.
+    connect(&tree, &NoteDragTreeWidget::saveRequested, &tree, [&]() {
+        for (int i = 0; i < 4 && saves.count() == 1; i++) {
+            sendMouseEvent(QEvent::MouseMove, otherItem);
+        }
+    });
     bool sawConfirmation = false;
     QTimer::singleShot(0, &tree, [&]() {
         auto *dialog = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
@@ -374,6 +391,7 @@ void TestNotes::testNoteDragStartsWithoutConfirmation() {
     QVERIFY(!sawConfirmation);
     QCOMPARE(saves.count(), 1);
     QCOMPARE(moves.count(), 0);
+    QCOMPARE(tree.selectedItems(), QList<QTreeWidgetItem *>{item});
     if (QApplication::platformName() == QStringLiteral("minimal") ||
         QApplication::platformName() == QStringLiteral("offscreen")) {
         // Headless Qt schedules drag cleanup after exec(), even for a cancelled drag.
@@ -386,6 +404,13 @@ void TestNotes::testNoteDragStartsWithoutConfirmation() {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(drag.isNull());
         QVERIFY(mimeData.isNull());
+
+        // A reload while saving changes the IDs, so the drag must not start.
+        connect(&tree, &NoteDragTreeWidget::saveRequested, &tree,
+                [&tree]() { tree.cancelDragAfterSaving(); });
+        tree.startDrag(Qt::CopyAction);
+        QCOMPARE(saves.count(), 2);
+        QVERIFY(tree.findChild<QDrag *>() == nullptr);
     }
     QVERIFY(Note::fetch(note.getId()).isFetched());
     QVERIFY(note.remove(false));
@@ -2395,6 +2420,107 @@ void TestNotes::testEncryptedSaveRejectsMissingPassword() {
     reopened.setCryptoPassword(password);
     QVERIFY(reopened.canDecryptNoteText());
     QCOMPARE(reopened.fetchDecryptedNoteText(), editedText);
+}
+
+void TestNotes::testEncryptedSaveStopsAfterIndexRebuild() {
+    NoteSubFolder folder =
+        createTestNoteSubFolder(uniqueTestName(QStringLiteral("Encrypted folder")));
+    NoteSubFolder otherFolder =
+        createTestNoteSubFolder(uniqueTestName(QStringLiteral("Other folder")));
+    const QString title = uniqueTestName(QStringLiteral("Encrypted rebuild"));
+    Note note = createTestNote(title, folder.getId());
+    const Note otherNote = createTestNote(title, otherFolder.getId(), QStringLiteral("Other text"));
+    const QString path = note.fullNoteFilePath();
+    const QString otherPath = otherNote.fullNoteFilePath();
+    QVERIFY(path != otherPath);
+
+    note.setCryptoPassword(QStringLiteral("rebuild password"));
+    QVERIFY(note.storeNewDecryptedText(note.getNoteText() + QStringLiteral("\nSecret"), false));
+
+    // A rebuild gives new IDs to the folders, let the two folders trade theirs.
+    bool rebuilt = false;
+    QObject context;
+    QTimer::singleShot(0, &context, [&]() {
+        const QString name = folder.getName();
+        folder.setName(otherFolder.getName());
+        otherFolder.setName(name);
+        rebuilt = folder.store() && otherFolder.store();
+    });
+    const bool stored = note.storeNoteTextFileToDisk();
+    QVERIFY(rebuilt);
+    QVERIFY(!stored);
+    QCOMPARE(note.fullNoteFilePath(), otherPath);
+
+    QFile otherFile(otherPath);
+    QVERIFY(otherFile.open(QIODevice::ReadOnly));
+    QCOMPARE(QString::fromUtf8(otherFile.readAll()), QStringLiteral("Other text"));
+    QVERIFY(QFile::exists(path));
+}
+
+void TestNotes::testFailedNoteSubFolderRenameKeepsName() {
+    NoteSubFolder folder = createTestNoteSubFolder(uniqueTestName(QStringLiteral("Folder")));
+    const NoteSubFolder otherFolder =
+        createTestNoteSubFolder(uniqueTestName(QStringLiteral("Other folder")));
+    const Note note = createTestNote(uniqueTestName(QStringLiteral("Note")), folder.getId());
+    const QString path = note.fullNoteFilePath();
+
+    QVERIFY(!folder.rename(otherFolder.getName()));
+    QCOMPARE(note.fullNoteFilePath(), path);
+}
+
+void TestNotes::testNoteTabOfMissingFolderKeepsItsNote() {
+    NoteSubFolder folder =
+        createTestNoteSubFolder(uniqueTestName(QStringLiteral("Folder with tab")));
+    const QString title = uniqueTestName(QStringLiteral("Note in tab"));
+    const Note note = createTestNote(title, folder.getId());
+    const Note mainFolderNote = createTestNote(title);
+    QCOMPARE(note.getName(), mainFolderNote.getName());
+
+    QTabWidget tabs;
+    tabs.addTab(new QWidget(), QString());
+    Utils::Gui::updateTabWidgetTabData(&tabs, 0, note);
+    Utils::Gui::reloadNoteTabs(&tabs);
+    QCOMPARE(Utils::Gui::getTabWidgetNoteId(&tabs, 0), note.getId());
+
+    // The note with the same name in the main note folder must not take over the tab.
+    QVERIFY(folder.remove());
+    Utils::Gui::updateTabWidgetTabData(&tabs, 0, note);
+    Utils::Gui::reloadNoteTabs(&tabs);
+    QCOMPARE(Utils::Gui::getTabWidgetNoteId(&tabs, 0), note.getId());
+}
+
+void TestNotes::testPinnedNoteTabStaysPinnedWithoutMissingNote() {
+    const Note missingNote = createTestNote(uniqueTestName(QStringLiteral("Missing note")));
+    const Note pinnedNote = createTestNote(uniqueTestName(QStringLiteral("Pinned note")));
+    const Note otherNote = createTestNote(uniqueTestName(QStringLiteral("Other note")));
+
+    QTabWidget tabs;
+    for (const Note &note : {missingNote, pinnedNote, otherNote}) {
+        const int index = tabs.addTab(new QWidget(), QString());
+        Utils::Gui::updateTabWidgetTabData(&tabs, index, note);
+    }
+    Utils::Gui::setTabWidgetTabSticky(&tabs, 1, true);
+    tabs.widget(0)->setProperty("note-id", 0);
+    Utils::Gui::storeNoteTabs(&tabs);
+
+    const NoteFolder noteFolder = NoteFolder::currentNoteFolder();
+    QCOMPARE(noteFolder.settingsValue(QStringLiteral("NoteTabNameList")).toStringList(),
+             QStringList({pinnedNote.getName(), otherNote.getName()}));
+    QCOMPARE(noteFolder.settingsValue(QStringLiteral("NoteTabStickinessList")).toStringList(),
+             QStringList({QStringLiteral("0")}));
+}
+
+void TestNotes::testPinningTabOfMissingNoteKeepsItsNote() {
+    const Note missingNote = createTestNote(uniqueTestName(QStringLiteral("Missing note")));
+
+    QTabWidget tabs;
+    tabs.addTab(new QWidget(), QString());
+    Utils::Gui::updateTabWidgetTabData(&tabs, 0, missingNote);
+    tabs.widget(0)->setProperty("note-id", 0);
+    Utils::Gui::setTabWidgetTabSticky(&tabs, 0, true);
+
+    QVERIFY(tabs.tabText(0).endsWith(missingNote.getName()));
+    QCOMPARE(Utils::Gui::getTabWidgetNote(&tabs, 0, true).getId(), missingNote.getId());
 }
 
 void TestNotes::testCryptoKeyExpiryKeepsUnlockedNote() {

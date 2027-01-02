@@ -13,6 +13,7 @@
 #include "entities/notesubfolder.h"
 #include "entities/tag.h"
 #include "mainwindow.h"
+#include "managers/notetabmanager.h"
 #include "services/settingsservice.h"
 #include "utils/directorycopy.h"
 #include "utils/gui.h"
@@ -659,6 +660,7 @@ void NoteSubFolderTree::removeSelectedNoteSubFolders(QTreeWidget *parent) {
         for (const auto &noteSubFolder : Utils::asConst(noteSubFolderList)) {
             // remove the directory recursively from the file system
             if (noteSubFolder.removeFromFileSystem()) {
+                mainWindow->noteTabManager()->forgetNotes(noteSubFolder.relativePath());
                 mainWindow->showStatusBarMessage(
                     tr("Removed note subfolder: %1").arg(noteSubFolder.fullPath()),
                     QStringLiteral("📁"));

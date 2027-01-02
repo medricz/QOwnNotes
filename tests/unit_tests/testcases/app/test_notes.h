@@ -73,6 +73,11 @@ class TestNotes : public QObject {
     void testNoteEncryptionRejectsEmptyPassword();
     void testEncryptedSaveRejectsMissingPassword_data();
     void testEncryptedSaveRejectsMissingPassword();
+    void testEncryptedSaveStopsAfterIndexRebuild();
+    void testFailedNoteSubFolderRenameKeepsName();
+    void testNoteTabOfMissingFolderKeepsItsNote();
+    void testPinnedNoteTabStaysPinnedWithoutMissingNote();
+    void testPinningTabOfMissingNoteKeepsItsNote();
     void testCryptoKeyExpiryKeepsUnlockedNote();
     void testFinalNewlineOnSave_data();
     void testFinalNewlineOnSave();

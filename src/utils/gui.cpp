@@ -1356,6 +1356,13 @@ Note Utils::Gui::getTabWidgetNote(QTabWidget *tabWidget, int index, bool fetchBy
         const QString &noteName = widget->property("note-name").toString();
         const QString &noteSubFolderPathData =
             widget->property("note-subfolder-path-data").toString();
+
+        // A missing folder would be looked up as the main note folder
+        if (!noteSubFolderPathData.isEmpty() &&
+            !NoteSubFolder::fetchByPathData(noteSubFolderPathData).isFetched()) {
+            return Note();
+        }
+
         return Note::fetchByName(noteName, noteSubFolderPathData);
     } else {
         const int noteId = getTabWidgetNoteId(tabWidget, index);
@@ -1381,6 +1388,20 @@ void setNoteTabTagColor(QTabWidget *tabs, int index, const QColor &color) {
 QString noteTabPinHint(bool sticky) {
     return sticky ? QObject::tr("Double-click to unpin note from tab")
                   : QObject::tr("Double-click to pin note to tab");
+}
+
+void setNoteTabText(QTabWidget *tabWidget, int index, QString text) {
+    const bool isSticky = Utils::Gui::isTabWidgetTabSticky(tabWidget, index);
+
+    if (isSticky) {
+        text.prepend(QStringLiteral("\U0001F588 "));
+    }
+
+    // you need to use "&&" to show a "&" in the tab text
+    // see https://github.com/pbek/QOwnNotes/issues/2135
+    tabWidget->setTabText(index, text.replace("&", "&&"));
+
+    tabWidget->setTabToolTip(index, noteTabPinHint(isSticky));
 }
 
 class NoteTabToolTipFilter : public QObject {
@@ -1703,7 +1724,8 @@ void Utils::Gui::storeNoteTabs(QTabWidget *tabWidget) {
         noteSubFolderPathDataList << note.getNoteSubFolder().pathData();
 
         if (isTabWidgetTabSticky(tabWidget, i)) {
-            noteStickinessList << QString::number(i);
+            // Tabs without a note aren't stored
+            noteStickinessList << QString::number(noteNameList.count() - 1);
         }
     }
 
@@ -1793,20 +1815,14 @@ void Utils::Gui::updateTabWidgetTabData(QTabWidget *tabWidget, int index, const 
 
     widget->setProperty("note-id", note.getId());
     widget->setProperty("note-name", note.getName());
-    widget->setProperty("note-subfolder-path-data", note.getNoteSubFolder().pathData());
 
-    QString text = note.getName();
-    const bool isSticky = isTabWidgetTabSticky(tabWidget, index);
-
-    if (isSticky) {
-        text.prepend(QStringLiteral("\U0001F588 "));
+    // Keep the path if the folder is missing, an empty path would be the main note folder
+    const NoteSubFolder noteSubFolder = note.getNoteSubFolder();
+    if (note.getNoteSubFolderId() == 0 || noteSubFolder.isFetched()) {
+        widget->setProperty("note-subfolder-path-data", noteSubFolder.pathData());
     }
 
-    // you need to use "&&" to show a "&" in the tab text
-    // see https://github.com/pbek/QOwnNotes/issues/2135
-    tabWidget->setTabText(index, text.replace("&", "&&"));
-
-    tabWidget->setTabToolTip(index, noteTabPinHint(isSticky));
+    setNoteTabText(tabWidget, index, note.getName());
     if (noteTabTagColorsEnabled(tabWidget)) {
         setNoteTabTagColor(tabWidget, index, noteTagColor(note));
     }
@@ -1820,8 +1836,14 @@ void Utils::Gui::setTabWidgetTabSticky(QTabWidget *tabWidget, int index, bool st
     }
 
     widget->setProperty("sticky", sticky);
-    Note note = getTabWidgetNote(tabWidget, index);
-    updateTabWidgetTabData(tabWidget, index, note);
+    const Note note = getTabWidgetNote(tabWidget, index);
+
+    if (note.isFetched()) {
+        updateTabWidgetTabData(tabWidget, index, note);
+    } else {
+        // The tab still needs its data if the note comes back
+        setNoteTabText(tabWidget, index, widget->property("note-name").toString());
+    }
 }
 
 bool Utils::Gui::isTabWidgetTabSticky(QTabWidget *tabWidget, int index) {

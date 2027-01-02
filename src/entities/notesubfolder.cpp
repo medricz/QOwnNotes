@@ -182,6 +182,7 @@ bool NoteSubFolder::rename(const QString& newName) {
     if (dir.exists() && !newName.isEmpty()) {
         const QString oldPath = fullPath();
         const QString oldRelativePath = relativePath();
+        const QString oldName = getName();
         setName(newName);
         const QString newPath = fullPath();
         const QString newRelativePath = relativePath();
@@ -205,6 +206,10 @@ bool NoteSubFolder::rename(const QString& newName) {
 
         if (!ret) {
             qCritical() << "Renaming " << oldPath << " to " << newPath << " failed";
+
+            // Otherwise the notes of this folder are looked up under the new name
+            setName(oldName);
+            store();
         }
 
         return ret;

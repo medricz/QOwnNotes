@@ -4,8 +4,10 @@
 #include <QDragEnterEvent>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPersistentModelIndex>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QUrl>
 
@@ -152,6 +154,15 @@ QMimeData *NoteDragTreeWidget::mimeData(const QList<QTreeWidgetItem *> items) co
     return data;
 }
 
+void NoteDragTreeWidget::mouseMoveEvent(QMouseEvent *event) {
+    // Qt processes mouse events while saving an encrypted note before a drag.
+    // Moving the mouse can select more items or start a second drag that changes
+    // folder IDs before the save finishes.
+    if (!_savingBeforeDrag) {
+        QTreeWidget::mouseMoveEvent(event);
+    }
+}
+
 void NoteDragTreeWidget::startDrag(Qt::DropActions) {
     auto *data = static_cast<NoteDragMimeData *>(mimeData(selectedItems()));
     if (data->urls().isEmpty()) {
@@ -160,8 +171,12 @@ void NoteDragTreeWidget::startDrag(Qt::DropActions) {
     }
 
     // Save edits before another application reads the files.
-    emit saveRequested();
-    if (data->noteFolderId != NoteFolder::currentNoteFolderId()) {
+    _cancelDragAfterSaving = false;
+    {
+        const QScopedValueRollback<bool> saving(_savingBeforeDrag, true);
+        emit saveRequested();
+    }
+    if (_cancelDragAfterSaving || data->noteFolderId != NoteFolder::currentNoteFolderId()) {
         delete data;
         return;
     }
