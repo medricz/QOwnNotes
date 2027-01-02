@@ -920,6 +920,7 @@ class MainWindow : public QMainWindow {
     void setCentralWidgetIdentifier(const QString &identifier);
     void centerAndResize();
     void filterNotes(bool searchForText = true);
+    void moveFocusFromHiddenTextEdit();
     void setNoteTextFromNote(Note *note, bool updateNoteTextViewOnly = false,
                              bool ignorePreviewVisibility = false,
                              bool allowRestoreCursorPosition = false);
@@ -971,6 +972,10 @@ class MainWindow : public QMainWindow {
     QFileSystemWatcher noteDirectoryWatcher;
     Note currentNote;
     QByteArray _currentNoteTextHash;
+    // Text of the encrypted note text edit when it was last loaded or saved. If the text edit
+    // has the text to keep and the stored note can have another one, it's empty until the note
+    // folder is reloaded, or "keep" if a reload must not change that.
+    QByteArray _encryptedTextEditHash;
     NoteDiffDialog *noteDiffDialog = nullptr;
     bool _noteDiffDialogExecuting = false;
     UpdateService *updateService;

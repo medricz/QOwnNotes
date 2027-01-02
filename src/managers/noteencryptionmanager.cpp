@@ -188,8 +188,15 @@ void NoteEncryptionManager::on_actionDecrypt_note_triggered() {
     askForEncryptedNotePasswordIfNeeded();
 
     if (currentNote.canDecryptNoteText()) {
+        // Use the encrypted note text edit if it has changes that aren't stored yet. Otherwise the
+        // note can be newer, if it was changed outside of QOwnNotes.
+        QString text = _ui->encryptedNoteTextEdit->toPlainText();
+        if (_ui->encryptedNoteTextEdit->isHidden() || text.isEmpty() ||
+            MainWindow::noteTextHash(text) == _mainWindow->_encryptedTextEditHash) {
+            text = currentNote.fetchDecryptedNoteText();
+        }
         _ui->encryptedNoteTextEdit->hide();
-        _ui->noteTextEdit->setText(currentNote.fetchDecryptedNoteText());
+        _ui->noteTextEdit->setText(text);
         _ui->noteTextEdit->show();
         _ui->noteTextEdit->setFocus();
         _mainWindow->updateNoteTextEditReadOnly();
@@ -227,6 +234,8 @@ void NoteEncryptionManager::editEncryptedNote() {
         // "currentNote.setDecryptedText" and check if the text really changed
         // in "currentNote.storeNewDecryptedText"
         _ui->encryptedNoteTextEdit->setText(text);
+        _mainWindow->_encryptedTextEditHash =
+            MainWindow::noteTextHash(_ui->encryptedNoteTextEdit->toPlainText());
         _ui->encryptedNoteTextEdit->show();
         _ui->encryptedNoteTextEdit->setFocus();
         _mainWindow->setNoteViewNeedsUpdate(true);
@@ -239,6 +248,11 @@ void NoteEncryptionManager::editEncryptedNote() {
  * Puts the encrypted text back to the note text edit
  */
 void NoteEncryptionManager::on_encryptedNoteTextEdit_textChanged() {
+    // While it is hidden, the text edit doesn't belong to the current note
+    if (_ui->encryptedNoteTextEdit->isHidden()) {
+        return;
+    }
+
     if (_mainWindow->currentNote.storeNewDecryptedText(_ui->encryptedNoteTextEdit->toPlainText(),
                                                        false)) {
         _mainWindow->currentNoteLastEdited = QDateTime::currentDateTime();

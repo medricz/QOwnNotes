@@ -908,6 +908,9 @@ void NoteIndexManager::notesWereModified(const QString &str) {
                             .arg(_mainWindow->currentNote.getFileName()),
                         QStringLiteral("💾"), 3000);
 
+                    // The encrypted note text edit has the text to keep, also after a reload
+                    _mainWindow->_encryptedTextEditHash = QByteArrayLiteral("keep");
+
                     // the note text has to be stored newly because the
                     // external change is already in the note table entry
                     _mainWindow->currentNote.storeNewText(_ui->noteTextEdit->toPlainText());
@@ -930,7 +933,9 @@ void NoteIndexManager::notesWereModified(const QString &str) {
                     //                case NoteDiffDialog::Cancel:
                     //                case NoteDiffDialog::Ignore:
                 default:
-                    // do nothing
+                    // The note can already have the external text, the encrypted note text edit
+                    // still has the text to keep
+                    _mainWindow->_encryptedTextEditHash.clear();
                     break;
             }
         } else if (_mainWindow->_noteExternallyRemovedCheckEnabled &&
@@ -1476,6 +1481,12 @@ void NoteIndexManager::storeUpdatedNotesToDisk() {
     const bool skipCurrentNote =
         _mainWindow->_noteDiffDialogExecuting && _mainWindow->isNoteDiffDialogOpen();
 
+    // Text can be typed while an encrypted note is stored, it isn't part of that save. Without
+    // decrypted text the note is stored with its own text, not with the one of the text edit
+    const bool storesEncryptedTextEdit = !_mainWindow->currentNote.getDecryptedNoteText().isEmpty();
+    const QByteArray encryptedTextEditHash =
+        MainWindow::noteTextHash(_ui->encryptedNoteTextEdit->toPlainText());
+
     // currentNote will be set by this method if the filename has changed
     const int count =
         Note::storeDirtyNotesToDisk(_mainWindow->currentNote, &currentNoteChanged, &noteWasRenamed,
@@ -1523,6 +1534,9 @@ void NoteIndexManager::storeUpdatedNotesToDisk() {
             // create a hash of the text of the current note to be able if it
             // was modified outside of QOwnNotes
             _mainWindow->updateCurrentNoteTextHash();
+            if (storesEncryptedTextEdit) {
+                _mainWindow->_encryptedTextEditHash = encryptedTextEditHash;
+            }
             if (!_mainWindow->currentNote.getHasDirtyData()) {
                 _ui->noteTextEdit->document()->setModified(false);
             }
